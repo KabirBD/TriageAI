@@ -1,0 +1,89 @@
+# TriageAI - Comprehensive Medical Triage System
+
+# Root level ignores
+node_modules/
+*.log
+*.env
+.env.local
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.venv/
+venv/
+env/
+
+# IDEs
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Frontend specific
+frontend/dist/
+frontend/build/
+frontend/.env
+frontend/.env.local
+
+# Backend specific  
+backend/.env
+backend/dist/
+backend/build/
+
+# ML Service specific
+backend/services/ml-service/.env
+backend/services/ml-service/__pycache__/
+backend/services/ml-service/*.log
+
+# MCP Server specific
+backend/services/mcp-server/.env
+backend/services/mcp-server/dist/
+backend/services/mcp-server/build/
+
+# Test artifacts
+test_*.json
+*.test.js
+coverage/
+
+# Temporary files
+*.tmp
+*.temp
+temp/
+tmp/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3

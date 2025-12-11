@@ -1,0 +1,16 @@
+{
+  "name": "triage-mcp-server",
+  "version": "1.0.0",
+  "description": "Model Context Protocol Server for AI-driven Triage Conversation",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "NODE_ENV=development node index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "axios": "^1.6.2",
+    "dotenv": "^16.3.1"
+  }
+}

@@ -1,0 +1,277 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Medical-inspired palette */
+  --triage-teal: #0d9488;
+  --triage-teal-light: #14b8a6;
+  --triage-navy: #0f172a;
+  --triage-coral: #f43f5e;
+  --triage-amber: #f59e0b;
+  --triage-emerald: #10b981;
+}
+
+* {
+  @apply box-border;
+}
+
+html, body, #root {
+  @apply h-full w-full;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900;
+}
+
+.dark body {
+  @apply bg-slate-950 text-slate-100;
+}
+
+/* Subtle gradient background */
+body::before {
+  content: '';
+  @apply fixed inset-0 -z-10 pointer-events-none;
+  background: 
+    radial-gradient(ellipse at 20% 0%, rgba(13, 148, 136, 0.06) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 100%, rgba(244, 63, 94, 0.04) 0%, transparent 50%);
+}
+
+.dark body::before {
+  background: 
+    radial-gradient(ellipse at 20% 0%, rgba(13, 148, 136, 0.12) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 100%, rgba(244, 63, 94, 0.06) 0%, transparent 50%);
+}
+
+::-webkit-scrollbar {
+  @apply w-2 h-2;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 rounded-full;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  @apply bg-slate-700;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-600;
+}
+
+/* Component styles */
+@layer components {
+  .container-mobile {
+    @apply w-full max-w-6xl mx-auto px-4 md:px-6;
+  }
+
+  .safe-area {
+    @apply p-4 md:p-6;
+  }
+
+  .btn-primary {
+    @apply px-5 py-2.5 bg-teal-600 text-white rounded-xl font-semibold 
+           hover:bg-teal-700 active:bg-teal-800 
+           transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed 
+           shadow-md shadow-teal-600/20 hover:shadow-lg hover:shadow-teal-600/30
+           hover:-translate-y-0.5 active:translate-y-0;
+  }
+
+  .btn-secondary {
+    @apply px-5 py-2.5 bg-white text-slate-700 
+           rounded-xl font-semibold hover:bg-slate-50 
+           active:bg-slate-100 
+           transition-all duration-200 disabled:opacity-50 
+           border border-slate-200
+           hover:-translate-y-0.5 active:translate-y-0;
+  }
+
+  .dark .btn-secondary {
+    @apply bg-slate-800 text-slate-200 border-slate-700 
+           hover:bg-slate-700 active:bg-slate-600;
+  }
+
+  .btn-danger {
+    @apply px-5 py-2.5 bg-rose-600 text-white rounded-xl font-semibold 
+           hover:bg-rose-700 active:bg-rose-800 
+           transition-all duration-200 
+           shadow-md shadow-rose-600/20 hover:shadow-lg hover:shadow-rose-600/30;
+  }
+
+  .card {
+    @apply bg-white rounded-2xl p-5 md:p-6 
+           border border-slate-200 
+           shadow-sm hover:shadow-md transition-all duration-300;
+  }
+
+  .dark .card {
+    @apply bg-slate-900 border-slate-800;
+  }
+
+  .card-interactive {
+    @apply card cursor-pointer hover:-translate-y-1 active:translate-y-0;
+  }
+
+  .input-field {
+    @apply w-full px-4 py-3 border border-slate-200 
+           rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:border-teal-500 
+           text-base bg-white text-slate-900 
+           placeholder-slate-400 transition-all duration-200;
+  }
+
+  .dark .input-field {
+    @apply bg-slate-900 border-slate-700 text-slate-100 placeholder-slate-500;
+  }
+
+  .label {
+    @apply block text-sm font-semibold text-slate-600 mb-2;
+  }
+
+  .dark .label {
+    @apply text-slate-400;
+  }
+
+  .section-title {
+    @apply text-lg font-bold text-slate-900 mb-4;
+  }
+
+  .dark .section-title {
+    @apply text-slate-100;
+  }
+
+  /* ESI Level colors */
+  .esi-1 { @apply bg-rose-600 text-white; }
+  .esi-2 { @apply bg-orange-500 text-white; }
+  .esi-3 { @apply bg-amber-500 text-white; }
+  .esi-4 { @apply bg-emerald-500 text-white; }
+  .esi-5 { @apply bg-teal-500 text-white; }
+
+  /* Chat bubbles */
+  .chat-user {
+    @apply bg-teal-600 text-white rounded-2xl rounded-br-md px-4 py-3;
+  }
+
+  .chat-assistant {
+    @apply bg-white text-slate-900 
+           rounded-2xl rounded-bl-md px-4 py-3 
+           border border-slate-200
+           shadow-sm;
+  }
+
+  .dark .chat-assistant {
+    @apply bg-slate-800 text-slate-100 border-slate-700;
+  }
+
+  /* Status badges */
+  .badge {
+    @apply inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold;
+  }
+
+  .badge-success {
+    @apply bg-emerald-100 text-emerald-700;
+  }
+
+  .dark .badge-success {
+    @apply bg-emerald-900/30 text-emerald-300;
+  }
+
+  .badge-warning {
+    @apply bg-amber-100 text-amber-700;
+  }
+
+  .dark .badge-warning {
+    @apply bg-amber-900/30 text-amber-300;
+  }
+
+  .badge-danger {
+    @apply bg-rose-100 text-rose-700;
+  }
+
+  .dark .badge-danger {
+    @apply bg-rose-900/30 text-rose-300;
+  }
+
+  .badge-info {
+    @apply bg-sky-100 text-sky-700;
+  }
+
+  .dark .badge-info {
+    @apply bg-sky-900/30 text-sky-300;
+  }
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+@keyframes typing {
+  0%, 60%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-4px); }
+}
+
+.animate-fadeIn { animation: fadeIn 0.3s ease-out; }
+.animate-slideUp { animation: slideUp 0.4s ease-out; }
+.animate-pulse-soft { animation: pulse-soft 2s ease-in-out infinite; }
+
+.typing-dot {
+  @apply w-2 h-2 bg-slate-400 rounded-full;
+  animation: typing 1.4s ease-in-out infinite;
+}
+
+.dark .typing-dot {
+  @apply bg-slate-500;
+}
+
+.typing-dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+/* Custom focus styles */
+*:focus-visible {
+  @apply outline-none ring-2 ring-teal-500/50 ring-offset-2 ring-offset-white;
+}
+
+.dark *:focus-visible {
+  @apply ring-offset-slate-950;
+}
+
+/* Medical pulse animation for emergency button */
+@keyframes medical-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.4); }
+  50% { box-shadow: 0 0 0 12px rgba(244, 63, 94, 0); }
+}
+
+.emergency-pulse {
+  animation: medical-pulse 2s ease-in-out infinite;
+}
+
+/* Safe area insets for mobile */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
