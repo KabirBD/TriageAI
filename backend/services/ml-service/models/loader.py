@@ -1,8 +1,18 @@
 """ML Model artifact loader."""
 import os
 import joblib
+import numpy as np
 from typing import Dict, List, Any, Optional
 from config.settings import Settings
+
+
+def fix_imputer_compatibility(imputer):
+    """Fix scikit-learn version compatibility issues with SimpleImputer."""
+    if imputer is not None and not hasattr(imputer, '_fill_dtype'):
+        # Older imputers saved without _fill_dtype attribute
+        imputer._fill_dtype = np.float64
+    return imputer
+
 
 class ModelLoader:
     """Handles loading and managing ML models and artifacts."""
@@ -43,6 +53,10 @@ class ModelLoader:
                 imputer_full = joblib.load(self.settings.IMPUTER_FULL_PATH) if os.path.exists(self.settings.IMPUTER_FULL_PATH) else joblib.load(self.settings.IMPUTER_PATH)
                 imputer_symptoms = joblib.load(self.settings.IMPUTER_SYMPTOMS_PATH) if os.path.exists(self.settings.IMPUTER_SYMPTOMS_PATH) else imputer_full
                 
+                # Fix scikit-learn version compatibility
+                imputer_full = fix_imputer_compatibility(imputer_full)
+                imputer_symptoms = fix_imputer_compatibility(imputer_symptoms)
+                
                 print(f"  Full model: {len(feature_cols_full)} features")
                 print(f"  Symptoms model: {len(feature_cols_symptoms)} features")
                 
@@ -71,6 +85,9 @@ class ModelLoader:
                 rf_model = joblib.load(self.settings.RF_MODEL_PATH)
                 feature_cols = [str(c) for c in joblib.load(self.settings.FEATURE_COLS_PATH)]
                 imputer = joblib.load(self.settings.IMPUTER_PATH)
+                
+                # Fix scikit-learn version compatibility
+                imputer = fix_imputer_compatibility(imputer)
                 
                 return {
                     'mode': 'single_model',

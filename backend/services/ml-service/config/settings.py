@@ -5,6 +5,10 @@ from typing import Dict, Set
 class Settings:
     """Centralized configuration management."""
     
+    # Server configuration
+    PORT: int = int(os.getenv("PORT", 8000))
+    HOST: str = os.getenv("HOST", "0.0.0.0")  # Allow LAN access
+    
     # Model paths
     MODEL_DIR: str = os.getenv("MODEL_DIR", "models")
     

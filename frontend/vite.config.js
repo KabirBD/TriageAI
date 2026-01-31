@@ -65,7 +65,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         runtimeCaching: [
           {
-            urlPattern: /^https?:\/\/localhost:3000\/api\//,
+            // Match localhost or any LAN IP (192.168.x.x, 10.x.x.x, etc.) on port 3000
+            urlPattern: /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0):3000\/api\//,
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',
@@ -117,11 +118,12 @@ export default defineConfig({
   server: {
     port: 5173,
     host: '0.0.0.0', // Allow external access
-    allowedHosts: 'all', // Allow ngrok and other tunneling services
+    allowedHosts: 'all',
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
-        changeOrigin: true
+        target: 'http://0.0.0.0:3000',
+        changeOrigin: true,
+        rewrite: (path) => path
       }
     }
   }

@@ -1,33 +1,43 @@
-import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+function applyThemeClass(isDark) {
+  if (isDark) {
+    document.documentElement.classList.add('dark');
+  } else {
+    document.documentElement.classList.remove('dark');
+  }
+}
 
 export const useThemeStore = create(
   persist(
-    (set) => ({
+    (set, get) => ({
       isDarkMode: false,
       toggleDarkMode: () => set((state) => {
-        const newDarkMode = !state.isDarkMode
-        if (newDarkMode) {
-          document.documentElement.classList.add('dark')
-        } else {
-          document.documentElement.classList.remove('dark')
-        }
-        return { isDarkMode: newDarkMode }
+        const newDarkMode = !state.isDarkMode;
+        applyThemeClass(newDarkMode);
+        return { isDarkMode: newDarkMode };
       }),
       initTheme: () => {
-        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-        set((state) => {
-          const isDark = state.isDarkMode || prefersDark
-          if (isDark) {
-            document.documentElement.classList.add('dark')
-          }
-          return { isDarkMode: isDark }
-        })
+        // Hydration will set the correct value, but for first load, fallback to prefers-color-scheme
+        const state = get();
+        let isDark = state.isDarkMode;
+        if (typeof isDark !== 'boolean') {
+          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          isDark = prefersDark;
+        }
+        applyThemeClass(isDark);
+        set(() => ({ isDarkMode: isDark }));
       }
     }),
     {
       name: 'theme-store',
       getStorage: () => localStorage,
+      onRehydrateStorage: () => (state) => {
+        if (state && typeof state.isDarkMode === 'boolean') {
+          applyThemeClass(state.isDarkMode);
+        }
+      },
     }
   )
-)
+);

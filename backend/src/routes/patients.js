@@ -1,6 +1,7 @@
 const express = require('express');
 const { patientService } = require('../services');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, validateVitals } = require('../middleware/auth');
+const { validateVitals: validateVitalRanges } = require('../middleware/validate');
 
 const router = express.Router();
 
@@ -77,7 +78,7 @@ router.get('/me/vitals', authenticate, async (req, res, next) => {
  * POST /patients/me/vitals
  * Add new vitals for current patient
  */
-router.post('/me/vitals', authenticate, async (req, res, next) => {
+router.post('/me/vitals', authenticate, validateVitalRanges, async (req, res, next) => {
   try {
     const { heartRate, systolicBp, diastolicBp, respiratoryRate, temperature, oxygenSaturation } = req.body;
 
@@ -98,11 +99,17 @@ router.post('/me/vitals', authenticate, async (req, res, next) => {
 
 /**
  * POST /patients/:userId/vitals
- * Save vitals for a patient (no auth required for triage flow)
+ * Save vitals for a patient (authenticated - must be same user or staff)
  */
-router.post('/:userId/vitals', async (req, res, next) => {
+router.post('/:userId/vitals', authenticate, validateVitalRanges, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check: user can only save their own vitals, staff can save any
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { temperature, heartRate, systolicBp, diastolicBp, respiratoryRate, oxygenSaturation } = req.body;
     const db = require('../database');
 
@@ -127,17 +134,24 @@ router.post('/:userId/vitals', async (req, res, next) => {
 
 /**
  * PUT /patients/:userId/vitals/:id
- * Update a specific vital record
+ * Update a specific vital record (authenticated - must be same user or staff)
  */
-router.put('/:userId/vitals/:id', async (req, res, next) => {
+router.put('/:userId/vitals/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { temperature, heartRate, systolicBp, diastolicBp, respiratoryRate, oxygenSaturation } = req.body;
     const db = require('../database');
 
     // Verify ownership
     const [vital] = await db.query('SELECT user_id FROM patient_vitals WHERE id = ?', [id]);
-    if (!vital || vital.user_id !== parseInt(userId, 10)) {
+    if (!vital || vital.user_id !== userIdNum) {
       return res.status(404).json({ error: 'Vital record not found' });
     }
 
@@ -169,16 +183,23 @@ router.put('/:userId/vitals/:id', async (req, res, next) => {
 
 /**
  * DELETE /patients/:userId/vitals/:id
- * Delete a specific vital record
+ * Delete a specific vital record (authenticated - must be same user or staff)
  */
-router.delete('/:userId/vitals/:id', async (req, res, next) => {
+router.delete('/:userId/vitals/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     // Verify ownership
     const [vital] = await db.query('SELECT user_id FROM patient_vitals WHERE id = ?', [id]);
-    if (!vital || vital.user_id !== parseInt(userId, 10)) {
+    if (!vital || vital.user_id !== userIdNum) {
       return res.status(404).json({ error: 'Vital record not found' });
     }
 
@@ -192,11 +213,17 @@ router.delete('/:userId/vitals/:id', async (req, res, next) => {
 
 /**
  * GET /patients/:userId/vitals
- * Get all vitals for a patient
+ * Get all vitals for a patient (authenticated - must be same user or staff)
  */
-router.get('/:userId/vitals', async (req, res, next) => {
+router.get('/:userId/vitals', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const limit = parseInt(req.query.limit, 10) || 20;
     const db = require('../database');
 
@@ -231,11 +258,17 @@ router.get('/:id/context', authenticate, authorize('nurse', 'doctor', 'admin'), 
 
 /**
  * GET /patients/:userId/profile
- * Get patient profile by user ID with all ML-required fields
+ * Get patient profile by user ID with all ML-required fields (authenticated - must be same user or staff)
  */
-router.get('/:userId/profile', async (req, res, next) => {
+router.get('/:userId/profile', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     const users = await db.query(
@@ -303,11 +336,17 @@ router.get('/:userId/profile', async (req, res, next) => {
 
 /**
  * PUT /patients/:userId/profile
- * Update patient profile
+ * Update patient profile (authenticated - must be same user or staff)
  */
-router.put('/:userId/profile', async (req, res, next) => {
+router.put('/:userId/profile', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { dob, gender, weight, last_temp, last_bp_systolic, last_bp_diastolic, last_hr, last_rr, last_o2 } = req.body;
     const db = require('../database');
 
@@ -349,11 +388,17 @@ router.put('/:userId/profile', async (req, res, next) => {
 
 /**
  * GET /patients/:userId/medical-history
- * Get patient medical history
+ * Get patient medical history (authenticated - must be same user or staff)
  */
-router.get('/:userId/medical-history', async (req, res, next) => {
+router.get('/:userId/medical-history', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     const medicalHistory = await db.query(
@@ -383,11 +428,17 @@ router.get('/:userId/medical-history', async (req, res, next) => {
 
 /**
  * POST /patients/:userId/conditions
- * Add a medical condition
+ * Add a medical condition (authenticated - must be same user or staff)
  */
-router.post('/:userId/conditions', async (req, res, next) => {
+router.post('/:userId/conditions', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { conditionName, diagnosedDate } = req.body;
     const db = require('../database');
 
@@ -408,11 +459,18 @@ router.post('/:userId/conditions', async (req, res, next) => {
 
 /**
  * PUT /patients/:userId/conditions/:id
- * Update a medical condition
+ * Update a medical condition (authenticated - must be same user or staff)
  */
-router.put('/:userId/conditions/:id', async (req, res, next) => {
+router.put('/:userId/conditions/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { conditionName, diagnosedDate } = req.body;
     const db = require('../database');
 
@@ -433,11 +491,18 @@ router.put('/:userId/conditions/:id', async (req, res, next) => {
 
 /**
  * DELETE /patients/:userId/conditions/:id
- * Remove a medical condition
+ * Remove a medical condition (authenticated - must be same user or staff)
  */
-router.delete('/:userId/conditions/:id', async (req, res, next) => {
+router.delete('/:userId/conditions/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     await db.query(
@@ -453,11 +518,17 @@ router.delete('/:userId/conditions/:id', async (req, res, next) => {
 
 /**
  * POST /patients/:userId/medications
- * Add a medication
+ * Add a medication (authenticated - must be same user or staff)
  */
-router.post('/:userId/medications', async (req, res, next) => {
+router.post('/:userId/medications', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { medicationName, dosage, frequency } = req.body;
     const db = require('../database');
 
@@ -478,11 +549,18 @@ router.post('/:userId/medications', async (req, res, next) => {
 
 /**
  * PUT /patients/:userId/medications/:id
- * Update a medication
+ * Update a medication (authenticated - must be same user or staff)
  */
-router.put('/:userId/medications/:id', async (req, res, next) => {
+router.put('/:userId/medications/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { medicationName, dosage, frequency } = req.body;
     const db = require('../database');
 
@@ -503,11 +581,18 @@ router.put('/:userId/medications/:id', async (req, res, next) => {
 
 /**
  * DELETE /patients/:userId/medications/:id
- * Remove a medication
+ * Remove a medication (authenticated - must be same user or staff)
  */
-router.delete('/:userId/medications/:id', async (req, res, next) => {
+router.delete('/:userId/medications/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     await db.query(
@@ -523,11 +608,17 @@ router.delete('/:userId/medications/:id', async (req, res, next) => {
 
 /**
  * POST /patients/:userId/allergies
- * Add an allergy
+ * Add an allergy (authenticated - must be same user or staff)
  */
-router.post('/:userId/allergies', async (req, res, next) => {
+router.post('/:userId/allergies', authenticate, async (req, res, next) => {
   try {
     const userId = parseInt(req.params.userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userId) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { allergen, reaction, severity } = req.body;
     const db = require('../database');
 
@@ -548,11 +639,18 @@ router.post('/:userId/allergies', async (req, res, next) => {
 
 /**
  * PUT /patients/:userId/allergies/:id
- * Update an allergy
+ * Update an allergy (authenticated - must be same user or staff)
  */
-router.put('/:userId/allergies/:id', async (req, res, next) => {
+router.put('/:userId/allergies/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const { allergen, reaction, severity } = req.body;
     const db = require('../database');
 
@@ -573,11 +671,18 @@ router.put('/:userId/allergies/:id', async (req, res, next) => {
 
 /**
  * DELETE /patients/:userId/allergies/:id
- * Remove an allergy
+ * Remove an allergy (authenticated - must be same user or staff)
  */
-router.delete('/:userId/allergies/:id', async (req, res, next) => {
+router.delete('/:userId/allergies/:id', authenticate, async (req, res, next) => {
   try {
     const { userId, id } = req.params;
+    const userIdNum = parseInt(userId, 10);
+    
+    // Authorization check
+    if (req.user.role === 'patient' && req.user.id !== userIdNum) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    
     const db = require('../database');
 
     await db.query(

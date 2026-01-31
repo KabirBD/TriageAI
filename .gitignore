@@ -74,7 +74,6 @@ backend/services/mcp-server/build/
 
 # Test artifacts
 test_*.json
-*.test.js
 coverage/
 
 # Temporary files
@@ -87,3 +86,9 @@ tmp/
 *.db
 *.sqlite
 *.sqlite3
+
+# User-specific configuration
+ngrok.yml
+
+# GitHub-specific (optional)
+.github/workflows/*.yml.backup

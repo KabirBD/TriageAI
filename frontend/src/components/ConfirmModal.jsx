@@ -26,7 +26,7 @@ export default function ConfirmModal({
   const styles = variantStyles[variant] || variantStyles.danger
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex min-h-screen items-center justify-center p-4">
       {/* Backdrop */}
       <div 
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
@@ -34,7 +34,7 @@ export default function ConfirmModal({
       />
       
       {/* Modal */}
-      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md animate-slideUp border border-slate-200 dark:border-slate-800">
+      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-xs sm:max-w-md w-full animate-slideUp border border-slate-200 dark:border-slate-800">
         {/* Close button */}
         <button
           onClick={onClose}
@@ -43,7 +43,7 @@ export default function ConfirmModal({
           <X size={18} className="text-slate-400" />
         </button>
 
-        <div className="p-6">
+        <div className="px-4 py-6 sm:p-6">
           {/* Icon */}
           <div className={`w-12 h-12 ${styles.icon} rounded-xl flex items-center justify-center mx-auto mb-4`}>
             <AlertTriangle size={24} />

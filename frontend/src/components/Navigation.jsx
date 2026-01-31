@@ -1,16 +1,29 @@
 import { NavLink } from 'react-router-dom'
 import { Home, Stethoscope, Clock, User } from 'lucide-react'
+import { useAuthStore } from '../store/auth'
 
 export default function Navigation() {
-  const navItems = [
+  const { user } = useAuthStore()
+  
+  // Base nav items available to everyone
+  const baseNavItems = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/triage', label: 'Check', icon: Stethoscope },
+  ]
+  
+  // Protected nav items only for authenticated users
+  const protectedNavItems = [
     { path: '/history', label: 'History', icon: Clock },
     { path: '/profile', label: 'Profile', icon: User },
   ]
+  
+  // Combine based on auth status
+  const navItems = user 
+    ? [...baseNavItems, ...protectedNavItems]
+    : baseNavItems
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 safe-area-bottom">
+    <nav className="fixed bottom-0 left-0 right-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 safe-area-bottom z-50">
       <div className="flex justify-around max-w-lg mx-auto">
         {navItems.map(({ path, label, icon: Icon }) => (
           <NavLink

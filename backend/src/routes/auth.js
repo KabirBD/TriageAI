@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');
 const { query } = require('../database');
 const { generateToken } = require('../middleware/auth');
+const { authLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -10,7 +11,7 @@ const router = express.Router();
  * POST /auth/register
  * Register a new user
  */
-router.post('/register', async (req, res, next) => {
+router.post('/register', authLimiter, async (req, res, next) => {
   try {
     const { email, phone, password, firstName, lastName, dateOfBirth, gender } = req.body;
 
@@ -64,7 +65,7 @@ router.post('/register', async (req, res, next) => {
  * POST /auth/login
  * Login user
  */
-router.post('/login', async (req, res, next) => {
+router.post('/login', authLimiter, async (req, res, next) => {
   try {
     const { email, phone, password } = req.body;
 

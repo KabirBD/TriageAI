@@ -7,16 +7,18 @@ const { v4: uuidv4 } = require('uuid');
 // Bot instance
 let bot = null;
 
-// Conversation states
+// In-memory conversation states (consider Redis for production)
 const conversationStates = new Map();
 
+// Conversation states - Matching web flow: Step1 -> Step2 -> Step3
 const STATES = {
   IDLE: 'idle',
   AWAITING_PHONE: 'awaiting_phone',
-  AWAITING_COMPLAINT: 'awaiting_complaint',
-  AWAITING_SEVERITY: 'awaiting_severity',
-  AWAITING_SYMPTOMS: 'awaiting_symptoms',
-  AWAITING_CONFIRMATION: 'awaiting_confirmation',
+  AWAITING_LINK_CODE: 'awaiting_link_code',
+  AWAITING_SYMPTOMS: 'awaiting_symptoms',      // Step 1: Describe symptoms
+  AWAITING_VITALS_CHOICE: 'awaiting_vitals_choice',
+  AWAITING_VITALS: 'awaiting_vitals',          // Step 2: Optional vitals
+  REVIEW: 'review',                             // Step 3: Review & confirm
   AI_CONVERSATION: 'ai_conversation',
 };
 
@@ -192,42 +194,39 @@ const handleUnlink = async (msg) => {
 };
 
 /**
- * Handle /triage command - start new triage
+ * Handle /triage command - Start new health check (matching web flow)
  */
 const handleNewTriage = async (msg) => {
   const chatId = msg.chat.id;
   const patient = await patientService.getByTelegramChatId(chatId);
 
   if (!patient) {
-    await bot.sendMessage(chatId, 'Please link your account first using /start');
+    await bot.sendMessage(chatId, 'Please link your account first using /link <code>');
     return;
   }
 
-  // Create chat session
-  const sessionUuid = uuidv4();
-  await query(`
-    INSERT INTO chat_sessions (uuid, user_id, telegram_chat_id, status)
-    VALUES (?, ?, ?, 'active')
-  `, [sessionUuid, patient.id, chatId]);
-
   const state = getState(chatId);
-  state.state = STATES.AWAITING_COMPLAINT;
-  state.sessionId = sessionUuid;
-  state.data = { patientId: patient.id };
+  state.state = STATES.AWAITING_SYMPTOMS;
+  state.data = {
+    patientId: patient.id,
+    sessionId: uuidv4(),
+    symptomsText: '',
+    extractedData: null,
+    vitals: {},
+  };
 
-  // Get patient context for personalized greeting
-  const context = await patientService.getFullContext(patient.id);
+  const welcomeMsg = 
+    `🏥 *Welcome to TriageAI Health Check*\n\n` +
+    `Hi ${patient.first_name}! Let's assess your health condition.\n\n` +
+    `*Step 1 of 3: Describe Your Symptoms*\n\n` +
+    `Please describe what you're experiencing:\n` +
+    `• Main symptoms\n` +
+    `• When did they start?\n` +
+    `• How severe are they?\n\n` +
+    `_Example: I have a fever since 2 days, headache, and body pain_\n\n` +
+    `Or use /cancel to exit`;
 
-  let greeting = `Hi ${patient.first_name}! Let's assess your symptoms. 🩺\n\n`;
-
-  if (context.medicalHistory.length > 0) {
-    greeting += `I see you have a history of: ${context.medicalHistory.map(h => h.condition).join(', ')}\n\n`;
-  }
-
-  greeting += `**What is your main concern or symptom today?**\n\n` +
-    `Please describe what you're experiencing in your own words.`;
-
-  await bot.sendMessage(chatId, greeting, { parse_mode: 'Markdown' });
+  await bot.sendMessage(chatId, welcomeMsg, { parse_mode: 'Markdown' });
 };
 
 /**
@@ -252,20 +251,13 @@ const handleMessage = async (msg) => {
     case STATES.AI_CONVERSATION:
       await handleAIMessage(chatId, text, state);
       break;
-    case STATES.AWAITING_COMPLAINT:
-      await handleComplaintReceived(chatId, text, state);
-      break;
-
-    case STATES.AWAITING_SEVERITY:
-      await handleSeverityReceived(chatId, text, state);
-      break;
-
+    
     case STATES.AWAITING_SYMPTOMS:
-      await handleAdditionalSymptoms(chatId, text, state);
+      await handleSymptomsReceived(chatId, text, state);
       break;
 
-    case STATES.AWAITING_CONFIRMATION:
-      // Handled by callback query
+    case STATES.AWAITING_VITALS:
+      await handleVitalsReceived(chatId, text, state);
       break;
 
     default:
@@ -312,47 +304,290 @@ const handleContactShared = async (msg) => {
 };
 
 /**
- * Handle chief complaint received
+ * Handle symptoms received - Step 1 (matching web TriageStep1)
  */
-const handleComplaintReceived = async (chatId, text, state) => {
-  state.data.chiefComplaint = text;
+const handleSymptomsReceived = async (chatId, text, state) => {
+  state.data.symptomsText = text;
 
-  // Save message to chat history
-  await saveMessage(state.sessionId, 'user', text);
+  // Show processing message
+  const processingMsg = await bot.sendMessage(chatId, '🔄 Analyzing your symptoms...');
 
-  // Ask for severity
-  const severityQuestion = `On a scale of 1-10, how severe is your ${text.toLowerCase().includes('pain') ? 'pain' : 'discomfort'}?\n\n` +
-    `1-3: Mild\n4-6: Moderate\n7-10: Severe`;
+  try {
+    // Extract features using ML service - same as web
+    const mlServiceClient = require('../services/mlServiceClient');
+    const extractResult = await mlServiceClient.extractFeatures(text);
 
-  await saveMessage(state.sessionId, 'bot', severityQuestion);
-  await bot.sendMessage(chatId, severityQuestion, {
+    if (!extractResult.success) {
+      throw new Error('Extraction failed');
+    }
+
+    state.data.extractedData = extractResult.data;
+
+    // Delete processing message
+    await bot.deleteMessage(chatId, processingMsg.message_id);
+
+    // Show extracted information
+    const extracted = extractResult.data.extracted_features || {};
+    const symptoms = extractResult.data.suggested_symptoms || [];
+    
+    let responseText = '✅ *Analysis Complete!*\n\n';
+    
+    // Show extracted symptoms
+    if (symptoms.length > 0) {
+      responseText += `*Detected Symptoms:*\n`;
+      symptoms.slice(0, 8).forEach(s => {
+        responseText += `• ${s}\n`;
+      });
+      if (symptoms.length > 8) {
+        responseText += `_...and ${symptoms.length - 8} more_\n`;
+      }
+      responseText += '\n';
+    }
+
+    // Show extracted vitals if any
+    const hasVitals = extracted.triage_vital_hr || extracted.triage_vital_sbp || extracted.triage_vital_temp;
+    if (hasVitals) {
+      responseText += `*Detected Vitals:*\n`;
+      if (extracted.triage_vital_temp) responseText += `• Temperature: ${extracted.triage_vital_temp}°C\n`;
+      if (extracted.triage_vital_sbp && extracted.triage_vital_dbp) {
+        responseText += `• Blood Pressure: ${extracted.triage_vital_sbp}/${extracted.triage_vital_dbp}\n`;
+      }
+      if (extracted.triage_vital_hr) responseText += `• Heart Rate: ${extracted.triage_vital_hr} bpm\n`;
+      if (extracted.triage_vital_rr) responseText += `• Respiratory Rate: ${extracted.triage_vital_rr}\n`;
+      if (extracted.triage_vital_o2) responseText += `• Oxygen: ${extracted.triage_vital_o2}%\n`;
+      responseText += '\n';
+    }
+
+    responseText += `*Step 2 of 3: Vital Signs*\n\n`;
+    responseText += `Do you have vital signs to provide?\n`;
+    responseText += `_(Vitals improve accuracy but are optional)_`;
+
+    await bot.sendMessage(chatId, responseText, {
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ Yes, I have vitals', callback_data: 'vitals_yes' },
+            { text: '⏭️ Skip vitals', callback_data: 'vitals_skip' },
+          ],
+        ],
+      },
+    });
+
+    state.state = STATES.AWAITING_VITALS_CHOICE;
+
+  } catch (error) {
+    console.error('[Telegram] Error extracting features:', error);
+    await bot.deleteMessage(chatId, processingMsg.message_id);
+    await bot.sendMessage(chatId, 
+      '❌ Failed to analyze symptoms. Please try again or use /cancel to exit.'
+    );
+  }
+};
+
+/**
+ * Handle vitals received - Step 2 (matching web TriageStep2)
+ */
+const handleVitalsReceived = async (chatId, text, state) => {
+  // Parse vitals from text
+  const vitals = {};
+  const lowerText = text.toLowerCase();
+
+  try {
+    // Temperature
+    const tempMatch = lowerText.match(/(?:temp(?:erature)?|t)[\s:]*(\d+\.?\d*)/i);
+    if (tempMatch) vitals.triage_vital_temp = parseFloat(tempMatch[1]);
+
+    // Blood Pressure
+    const bpMatch = text.match(/(?:bp|blood pressure)[\s:]*(\d+)\/(\d+)/i);
+    if (bpMatch) {
+      vitals.triage_vital_sbp = parseInt(bpMatch[1]);
+      vitals.triage_vital_dbp = parseInt(bpMatch[2]);
+    }
+
+    // Heart Rate
+    const hrMatch = lowerText.match(/(?:hr|heart rate|pulse)[\s:]*(\d+)/i);
+    if (hrMatch) vitals.triage_vital_hr = parseInt(hrMatch[1]);
+
+    // Respiratory Rate
+    const rrMatch = lowerText.match(/(?:rr|resp(?:iratory)? rate|breathing)[\s:]*(\d+)/i);
+    if (rrMatch) vitals.triage_vital_rr = parseInt(rrMatch[1]);
+
+    // Oxygen Saturation
+    const o2Match = lowerText.match(/(?:o2|oxygen|spo2|sat(?:uration)?)[\s:]*(\d+)/i);
+    if (o2Match) vitals.triage_vital_o2 = parseInt(o2Match[1]);
+
+    state.data.vitals = { ...state.data.vitals, ...vitals };
+
+    await bot.sendMessage(chatId, '✅ Vitals recorded!');
+    await showReview(chatId, state);
+
+  } catch (error) {
+    console.error('[Telegram] Error parsing vitals:', error);
+    await bot.sendMessage(chatId, 
+      '⚠️ Could not parse some vitals. Continuing with available data...'
+    );
+    await showReview(chatId, state);
+  }
+};
+
+/**
+ * Show review - Step 3 (matching web TriageStep3)
+ */
+const showReview = async (chatId, state) => {
+  const { symptomsText, extractedData, vitals } = state.data;
+
+  let reviewText = '📋 *Step 3 of 3: Review Your Information*\n\n';
+  
+  // Symptoms
+  reviewText += `*Your Symptoms:*\n_${symptomsText}_\n\n`;
+
+  // Extracted symptoms count
+  if (extractedData?.suggested_symptoms?.length) {
+    reviewText += `*Detected:* ${extractedData.suggested_symptoms.length} symptoms identified\n\n`;
+  }
+
+  // Vitals
+  reviewText += `*Vital Signs:*\n`;
+  const vitalKeys = Object.keys(vitals).filter(k => vitals[k]);
+  if (vitalKeys.length > 0) {
+    if (vitals.triage_vital_temp) reviewText += `• Temperature: ${vitals.triage_vital_temp}°C\n`;
+    if (vitals.triage_vital_sbp && vitals.triage_vital_dbp) {
+      reviewText += `• BP: ${vitals.triage_vital_sbp}/${vitals.triage_vital_dbp}\n`;
+    }
+    if (vitals.triage_vital_hr) reviewText += `• Heart Rate: ${vitals.triage_vital_hr} bpm\n`;
+    if (vitals.triage_vital_rr) reviewText += `• Respiratory Rate: ${vitals.triage_vital_rr}\n`;
+    if (vitals.triage_vital_o2) reviewText += `• Oxygen: ${vitals.triage_vital_o2}%\n`;
+  } else {
+    reviewText += `_No vital signs provided_\n`;
+  }
+
+  reviewText += `\n*Ready for triage assessment?*`;
+
+  await bot.sendMessage(chatId, reviewText, {
+    parse_mode: 'Markdown',
     reply_markup: {
       inline_keyboard: [
         [
-          { text: '1', callback_data: 'severity_1' },
-          { text: '2', callback_data: 'severity_2' },
-          { text: '3', callback_data: 'severity_3' },
+          { text: '✅ Confirm & Get Assessment', callback_data: 'confirm_triage' },
         ],
         [
-          { text: '4', callback_data: 'severity_4' },
-          { text: '5', callback_data: 'severity_5' },
-          { text: '6', callback_data: 'severity_6' },
-        ],
-        [
-          { text: '7', callback_data: 'severity_7' },
-          { text: '8', callback_data: 'severity_8' },
-          { text: '9', callback_data: 'severity_9' },
-          { text: '10', callback_data: 'severity_10' },
+          { text: '✏️ Edit Symptoms', callback_data: 'edit_symptoms' },
+          { text: '🔄 Start Over', callback_data: 'restart_triage' },
         ],
       ],
     },
   });
 
-  state.state = STATES.AWAITING_SEVERITY;
+  state.state = STATES.REVIEW;
 };
 
 /**
- * Handle callback queries (inline buttons)
+ * Perform triage prediction - Final Step (matching web flow)
+ */
+const performTriage = async (chatId, state) => {
+  const processingMsg = await bot.sendMessage(chatId, 
+    '🔄 *Analyzing your condition...*\n\nThis may take a few moments.',
+    { parse_mode: 'Markdown' }
+  );
+
+  try {
+    const { patientId, symptomsText, extractedData, vitals } = state.data;
+
+    // Build features for prediction - same as web
+    const features = {
+      ...extractedData.extracted_features,
+      ...vitals,
+    };
+
+    // Perform triage using service
+    const result = await triageService.performTriage(patientId, symptomsText, features);
+
+    // Delete processing message
+    await bot.deleteMessage(chatId, processingMsg.message_id);
+
+    // Format result - matching web display
+    const esiLevel = result.triage?.esiLevel || 3;
+    const confidence = (result.triage?.confidence || 0.7) * 100;
+    const softFlags = result.triage?.softFlags || {};
+
+    const levelEmoji = {
+      1: '🚨',
+      2: '⚠️',
+      3: '🟡',
+      4: '🟢',
+      5: '🟢',
+    };
+
+    const levelText = {
+      1: 'EMERGENCY',
+      2: 'URGENT',
+      3: 'SEMI-URGENT',
+      4: 'LESS URGENT',
+      5: 'NON-URGENT',
+    };
+
+    let resultText = `${levelEmoji[esiLevel]} *TRIAGE ASSESSMENT RESULT*\n\n`;
+    resultText += `*ESI Level:* ${esiLevel} - ${levelText[esiLevel]}\n`;
+    resultText += `*Confidence:* ${confidence.toFixed(1)}%\n\n`;
+
+    // Recommendation based on ESI level
+    if (esiLevel === 1) {
+      resultText += `🚨 *IMMEDIATE ACTION REQUIRED*\n`;
+      resultText += `Seek emergency medical attention NOW or call emergency services!\n\n`;
+    } else if (esiLevel === 2) {
+      resultText += `⚠️ *URGENT MEDICAL ATTENTION NEEDED*\n`;
+      resultText += `Visit emergency room or urgent care within hours.\n\n`;
+    } else if (esiLevel === 3) {
+      resultText += `🟡 *MEDICAL ATTENTION RECOMMENDED*\n`;
+      resultText += `Schedule doctor appointment within 24-48 hours.\n\n`;
+    } else {
+      resultText += `🟢 *ROUTINE CARE SUGGESTED*\n`;
+      resultText += `Monitor symptoms. Consult if condition worsens.\n\n`;
+    }
+
+    // Soft flags if available
+    if (softFlags && Object.keys(softFlags).length > 0) {
+      resultText += `*Clinical Flags:*\n`;
+      Object.entries(softFlags).forEach(([flag, value]) => {
+        if (value > 0.5) resultText += `• ${flag.replace(/_/g, ' ')}\n`;
+      });
+      resultText += '\n';
+    }
+
+    resultText += `_⚠️ This is an AI-assisted triage tool. Always consult healthcare professionals for medical decisions._`;
+
+    await bot.sendMessage(chatId, resultText, { parse_mode: 'Markdown' });
+
+    // Offer new assessment
+    await bot.sendMessage(chatId, 'Would you like to start a new assessment?', {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '🔄 New Assessment', callback_data: 'new_assessment' },
+            { text: '❌ Exit', callback_data: 'exit_triage' },
+          ],
+        ],
+      },
+    });
+
+    // Reset state after showing options
+    state.state = STATES.IDLE;
+
+  } catch (error) {
+    console.error('[Telegram] Triage error:', error);
+    await bot.deleteMessage(chatId, processingMsg.message_id);
+    await bot.sendMessage(chatId, 
+      `❌ Failed to complete triage assessment.\n\n` +
+      `Error: ${error.message}\n\n` +
+      `Please try again with /triage`
+    );
+    state.state = STATES.IDLE;
+  }
+};
+
+/**
+ * Handle callback queries (inline buttons) - Updated for web flow
  */
 const handleCallbackQuery = async (query) => {
   const chatId = query.message.chat.id;
@@ -361,67 +596,68 @@ const handleCallbackQuery = async (query) => {
 
   await bot.answerCallbackQuery(query.id);
 
-  if (data.startsWith('severity_')) {
-    const severity = parseInt(data.split('_')[1], 10);
-    state.data.severity = severity;
-
-    // Ask for additional symptoms
-    await bot.sendMessage(chatId,
-      `Severity: ${severity}/10 noted.\n\n` +
-      `Do you have any of these associated symptoms? (Select all that apply)`,
-      {
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: 'Shortness of breath', callback_data: 'symptom_sob' },
-              { text: 'Chest pain', callback_data: 'symptom_chest' },
-            ],
-            [
-              { text: 'Fever', callback_data: 'symptom_fever' },
-              { text: 'Nausea/Vomiting', callback_data: 'symptom_nausea' },
-            ],
-            [
-              { text: 'Dizziness', callback_data: 'symptom_dizzy' },
-              { text: 'Weakness', callback_data: 'symptom_weak' },
-            ],
-            [
-              { text: '✅ Done - Continue', callback_data: 'symptoms_done' },
-            ],
-          ],
-        },
-      }
+  // Vitals choice (Step 2)
+  if (data === 'vitals_yes') {
+    await bot.sendMessage(chatId, 
+      `📝 *Please provide your vital signs:*\n\n` +
+      `You can provide any of the following:\n` +
+      `• Temperature (e.g., "temp 38.5")\n` +
+      `• Blood Pressure (e.g., "bp 120/80")\n` +
+      `• Heart Rate (e.g., "hr 75")\n` +
+      `• Respiratory Rate (e.g., "rr 16")\n` +
+      `• Oxygen Saturation (e.g., "o2 98")\n\n` +
+      `_Example: "temp 38.5, bp 130/85, hr 88"_`,
+      { parse_mode: 'Markdown' }
     );
+    state.state = STATES.AWAITING_VITALS;
+  }
 
-    state.data.additionalSymptoms = [];
+  else if (data === 'vitals_skip') {
+    await bot.sendMessage(chatId, '⏭️ Skipping vitals - continuing with symptoms only');
+    await showReview(chatId, state);
+  }
+
+  // Review actions (Step 3)
+  else if (data === 'confirm_triage') {
+    await performTriage(chatId, state);
+  }
+
+  else if (data === 'edit_symptoms') {
+    await bot.sendMessage(chatId, 
+      `✏️ *Edit Symptoms*\n\nPlease describe your symptoms again:`,
+      { parse_mode: 'Markdown' }
+    );
     state.state = STATES.AWAITING_SYMPTOMS;
+    // Reset extracted data
+    state.data.extractedData = null;
   }
 
-  else if (data.startsWith('symptom_')) {
-    const symptom = data.split('_')[1];
-    const symptomNames = {
-      sob: 'shortness of breath',
-      chest: 'chest pain',
-      fever: 'fever',
-      nausea: 'nausea/vomiting',
-      dizzy: 'dizziness',
-      weak: 'weakness',
-    };
-
-    if (!state.data.additionalSymptoms.includes(symptomNames[symptom])) {
-      state.data.additionalSymptoms.push(symptomNames[symptom]);
-      await bot.sendMessage(chatId, `Added: ${symptomNames[symptom]} ✓`);
-    }
+  else if (data === 'restart_triage') {
+    await bot.sendMessage(chatId, '🔄 Restarting triage assessment...');
+    await handleNewTriage(chatId, state);
   }
 
-  else if (data === 'symptoms_done') {
-    await performTriageAndRespond(chatId, state);
+  // Post-result actions
+  else if (data === 'new_assessment') {
+    await bot.sendMessage(chatId, '🔄 Starting new assessment...');
+    await handleNewTriage(chatId, state);
   }
 
+  else if (data === 'exit_triage') {
+    await bot.sendMessage(chatId, 
+      `👋 Thank you for using TriageAI!\n\n` +
+      `Your assessment has been saved to your history.\n` +
+      `Use /triage anytime to start a new assessment.`
+    );
+    state.state = STATES.IDLE;
+  }
+
+  // Legacy handlers (can be removed later)
   else if (data === 'confirm_ed') {
     await bot.sendMessage(chatId,
       `🚨 **Please proceed to the nearest Emergency Department immediately.**\n\n` +
-      `If symptoms worsen, call 911.\n\n` +
-      `Your triage information has been saved and can be shared with ED staff.`
+      `If symptoms worsen, call emergency services.\n\n` +
+      `Your triage information has been saved.`
     );
     state.state = STATES.IDLE;
   }
@@ -431,107 +667,6 @@ const handleCallbackQuery = async (query) => {
       `✅ Your triage session has been saved.\n\n` +
       `You can view it anytime with /history\n\n` +
       `Take care! 💙`
-    );
-    state.state = STATES.IDLE;
-  }
-};
-
-/**
- * Perform triage and send response
- */
-const performTriageAndRespond = async (chatId, state) => {
-  await bot.sendMessage(chatId, '🔄 Analyzing your symptoms...');
-
-  try {
-    // Build complaint text
-    let complaintText = state.data.chiefComplaint;
-    if (state.data.severity) {
-      complaintText += `. Severity ${state.data.severity}/10`;
-    }
-    if (state.data.additionalSymptoms.length > 0) {
-      complaintText += `. Also experiencing: ${state.data.additionalSymptoms.join(', ')}`;
-    }
-
-    // Perform triage with patient context
-    const result = await triageService.performTriage(
-      state.data.patientId,
-      complaintText
-    );
-
-    // Update chat session
-    await query(
-      'UPDATE chat_sessions SET status = ?, ended_at = NOW() WHERE uuid = ?',
-      ['completed', state.sessionId]
-    );
-
-    // Format response
-    const urgencyEmoji = {
-      1: '🔴', 2: '🔴', 3: '🟡', 4: '🟢', 5: '🟢'
-    };
-
-    const urgencyText = {
-      1: 'CRITICAL - Immediate care needed',
-      2: 'CRITICAL - Emergency evaluation needed',
-      3: 'URGENT - Prompt care recommended',
-      4: 'SEMI-URGENT - Care within hours',
-      5: 'NON-URGENT - Routine care'
-    };
-
-    let responseText = `${urgencyEmoji[result.triage.esiLevel]} **Triage Result**\n\n`;
-    responseText += `**ESI Level ${result.triage.esiLevel}** - ${urgencyText[result.triage.esiLevel]}\n\n`;
-    responseText += `Confidence: ${(result.triage.confidence * 100).toFixed(0)}%\n\n`;
-
-    // Add soft flags if significant
-    const softFlags = result.triage.softFlags;
-    const significantFlags = Object.entries(softFlags)
-      .filter(([, value]) => value > 0.5)
-      .map(([flag]) => flag);
-
-    if (significantFlags.length > 0) {
-      responseText += `⚠️ Areas of concern: ${significantFlags.join(', ')}\n\n`;
-    }
-
-    // Recommendations based on ESI level
-    if (result.triage.esiLevel <= 2) {
-      responseText += `🚨 **Recommended Action:** Seek emergency care immediately.\n\n`;
-      await bot.sendMessage(chatId, responseText, {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '🏥 I will go to ED', callback_data: 'confirm_ed' }],
-            [{ text: '💾 Save this assessment', callback_data: 'save_session' }],
-          ],
-        },
-      });
-    } else if (result.triage.esiLevel === 3) {
-      responseText += `⚡ **Recommended Action:** See a doctor within the next few hours.\n\n`;
-      responseText += `If symptoms worsen, seek emergency care.`;
-      await bot.sendMessage(chatId, responseText, {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '💾 Save this assessment', callback_data: 'save_session' }],
-          ],
-        },
-      });
-    } else {
-      responseText += `✅ **Recommended Action:** Schedule an appointment with your doctor.\n\n`;
-      responseText += `Monitor your symptoms and seek care if they worsen.`;
-      await bot.sendMessage(chatId, responseText, {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '💾 Save this assessment', callback_data: 'save_session' }],
-          ],
-        },
-      });
-    }
-
-    state.state = STATES.AWAITING_CONFIRMATION;
-  } catch (error) {
-    console.error('[Telegram] Triage failed:', error);
-    await bot.sendMessage(chatId,
-      '❌ Sorry, there was an error processing your assessment. Please try again or contact support.'
     );
     state.state = STATES.IDLE;
   }

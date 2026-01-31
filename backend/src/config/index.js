@@ -17,7 +17,16 @@ module.exports = {
 
   // JWT
   jwt: {
-    secret: process.env.JWT_SECRET || 'default_secret',
+    secret: (() => {
+      if (!process.env.JWT_SECRET) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('JWT_SECRET must be set in production');
+        }
+        console.warn('[Config] WARNING: Using development JWT secret. Set JWT_SECRET in production!');
+        return 'dev_secret_change_in_production_' + Date.now();
+      }
+      return process.env.JWT_SECRET;
+    })(),
     expiresIn: process.env.JWT_EXPIRES_IN || '24h',
   },
 

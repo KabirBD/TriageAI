@@ -48,7 +48,7 @@ export default function Header() {
 
         {/* Desktop: Page title placeholder */}
         <div className="hidden lg:block">
-          <h1 className="font-bold text-slate-900 dark:text-slate-100 text-lg">Dashboard</h1>
+          <h1 className="font-bold text-slate-900 dark:text-slate-100 text-lg"></h1>
         </div>
 
         {/* Actions */}
@@ -66,7 +66,26 @@ export default function Header() {
             )}
           </button>
 
-          {/* User Menu - only show on mobile */}
+          {/* Show Register/Login for anonymous users */}
+          {!user && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => navigate('/login')}
+                className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+              >
+                Sign in
+              </button>
+              <button
+                onClick={() => navigate('/register')}
+                className="px-4 py-2 text-sm font-medium bg-teal-600 hover:bg-teal-700 text-white rounded-xl transition-colors"
+              >
+                Register
+              </button>
+            </div>
+          )}
+
+          {/* User Menu - only show on mobile for logged in users */}
+          {user && (
           <div className="relative lg:hidden" ref={menuRef}>
             <button
               onClick={() => setShowMenu(!showMenu)}
@@ -109,6 +128,7 @@ export default function Header() {
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 

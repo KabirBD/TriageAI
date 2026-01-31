@@ -123,6 +123,13 @@ class TriageService {
     // Merge extracted features with context features
     const finalFeatures = { ...extractResult.data.extracted_features, ...mergedFeatures };
 
+    // Add patient profile arrays for medical context
+    if (patientContext) {
+      finalFeatures.medical_history = patientContext.medicalHistory?.map(h => h.condition) || [];
+      finalFeatures.medications = patientContext.medications?.map(m => m.name) || [];
+      finalFeatures.allergies = patientContext.allergies?.map(a => a.allergen) || [];
+    }
+
     // Call ML service for triage
     const triageResult = await mlServiceClient.getTriage(enrichedText, finalFeatures);
     if (!triageResult.success) {
@@ -132,11 +139,22 @@ class TriageService {
     // Save triage session to database
     const sessionUuid = uuidv4();
     const mlOutput = triageResult.data.model_output || triageResult.data.resolved;
+    
+    // Generate formatted recommendation based on ESI level
+    const esiLevel = mlOutput?.final_class || mlOutput?.pred_class || 3;
+    const recommendations = {
+      1: 'Call 911 immediately. This appears to be a life-threatening emergency.',
+      2: 'Go to the emergency room now. This requires immediate medical attention.',
+      3: 'See a doctor or visit urgent care within a few hours.',
+      4: 'Schedule an appointment with your doctor within 24 hours.',
+      5: 'Monitor your symptoms. See a doctor if they worsen.',
+    };
+    const recommendation = recommendations[esiLevel] || recommendations[3];
 
     await query(`
       INSERT INTO triage_sessions 
-        (uuid, user_id, chief_complaint, extracted_features, ml_input, ml_output, esi_level, esi_confidence, soft_flags, model_used, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (uuid, user_id, chief_complaint, extracted_features, ml_input, ml_output, esi_level, esi_confidence, soft_flags, model_used, recommendation, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       sessionUuid,
       userId || null,
@@ -144,15 +162,17 @@ class TriageService {
       JSON.stringify(extractResult.data.extracted_features || {}),
       JSON.stringify(triageResult.data.model_input || {}),
       JSON.stringify(mlOutput || {}),
-      mlOutput?.final_class || mlOutput?.pred_class || null,
+      esiLevel,
       mlOutput?.model_confidence || mlOutput?.pred_prob || null,
       JSON.stringify(mlOutput?.soft_flags || {}),
       triageResult.data.model?.model_used || 'unknown',
+      recommendation,
       'pending'
     ]);
 
     return {
       sessionId: sessionUuid,
+      esi_level: mlOutput?.final_class,  // Add snake_case for consistency with DB
       patientContext: patientContext ? {
         name: `${patientContext.patient.firstName} ${patientContext.patient.lastName}`,
         age: patientContext.patient.age,
@@ -172,6 +192,7 @@ class TriageService {
         featureImpacts: mlOutput?.feature_impacts?.slice(0, 5),
         modelUsed: triageResult.data.model?.model_used,
       },
+      model_output: mlOutput,  // Add full model output
       probabilities: triageResult.data.model?.rf_probabilities,
     };
   }
@@ -203,7 +224,7 @@ class TriageService {
    * Update triage session status (for clinical review)
    */
   async updateSessionStatus(sessionUuid, status, overrideData = null) {
-    let sql = 'UPDATE triage_sessions SET status = ?, reviewed_at = NOW()';
+    let sql = 'UPDATE triage_sessions SET status = ?, updated_at = NOW()';
     const params = [status];
 
     if (overrideData) {

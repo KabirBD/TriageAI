@@ -58,26 +58,39 @@ class MLServiceClient {
    */
   async getTriage(text, params = {}) {
     try {
+      // Extract vitals from triage_vital_* keys or direct keys
+      const extractVital = (key, prefixedKey) => {
+        if (params[prefixedKey] !== undefined && params[prefixedKey] !== null) {
+          return params[prefixedKey];
+        }
+        if (params[key] !== undefined && params[key] !== null) {
+          return params[key];
+        }
+        return null;
+      };
+
       // Build request body matching ML service schema
       const requestBody = {
         text,
-        age: params.age || null,
-        gender: params.gender || null,
+        age: params.triage_age || params.age || null,
+        gender: params.triage_gender_male === 1 ? 'male' : (params.gender || null),
         use_structured_vitals: true,
-        // Vitals object
+        // Vitals object - extract from triage_vital_* or direct keys
         vitals: {
-          temperature: params.temperature || null,
-          hr: params.hr || null,
-          sbp: params.sbp || null,
-          dbp: params.dbp || null,
-          rr: params.rr || null,
-          o2: params.spo2 || null,
+          temperature: extractVital('temperature', 'triage_vital_temp'),
+          hr: extractVital('hr', 'triage_vital_hr'),
+          sbp: extractVital('sbp', 'triage_vital_sbp'),
+          dbp: extractVital('dbp', 'triage_vital_dbp'),
+          rr: extractVital('rr', 'triage_vital_rr'),
+          o2: extractVital('o2', 'triage_vital_o2'),
         },
         // Patient profile data
         medical_history: params.medical_history || null,
         medications: params.medications || null,
         allergies: params.allergies || null,
       };
+
+      console.log('[ML Client] Sending to triage endpoint:', JSON.stringify(requestBody, null, 2));
 
       const response = await this.client.post('/triage', requestBody);
       return {

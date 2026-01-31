@@ -1,5 +1,4 @@
-import { useEffect } from 'react'
-import { Outlet, useNavigate, useLocation } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../store/auth'
 import Header from './Header'
 import Navigation from './Navigation'
@@ -7,18 +6,12 @@ import Sidebar from './Sidebar'
 
 export default function Layout() {
   const { isLoading, isAuthenticated } = useAuthStore()
-  const navigate = useNavigate()
   const location = useLocation()
   
-  // Check if we're on the triage/chat page (needs special layout)
-  const isTriagePage = location.pathname === '/triage'
+  // Check if we're on the triage flow pages (needs special layout)
+  const isTriagePage = location.pathname.startsWith('/triage')
 
-  useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      navigate('/login')
-    }
-  }, [isLoading, isAuthenticated, navigate])
-
+  // Show loading spinner while checking auth
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen bg-slate-50 dark:bg-slate-950">
@@ -30,10 +23,21 @@ export default function Layout() {
     )
   }
 
+  // Anonymous user layout - simpler, no sidebar
   if (!isAuthenticated) {
-    return null
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+        {/* Header for anonymous users */}
+        <Header />
+        
+        <main className="flex-1">
+          <Outlet />
+        </main>
+      </div>
+    )
   }
 
+  // Authenticated user layout - full sidebar and navigation
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-950">
       {/* Desktop Sidebar - hidden on mobile */}
@@ -48,7 +52,7 @@ export default function Layout() {
           <Header />
         </div>
         
-        <main className={`flex-1 min-h-0 ${isTriagePage ? 'flex flex-col' : 'overflow-y-auto pb-20 lg:pb-6'}`}>
+        <main className={`flex-1 min-h-0 ${isTriagePage ? 'flex flex-col overflow-y-auto' : 'overflow-y-auto pb-20 lg:pb-6'}`}>
           {isTriagePage ? (
             <Outlet />
           ) : (

@@ -17,6 +17,7 @@ from services import (
     apply_clinical_overrides,
     select_model_for_vitals
 )
+from services.features import convert_severity_to_binary
 
 router = APIRouter()
 
@@ -58,21 +59,59 @@ async def extract_only(request: ExtractRequest) -> Dict[str, Any]:
     Step 1: Extract symptoms/vitals from text WITHOUT ML prediction.
     User can review and edit before calling /triage.
     """
-    return {
-        "message": "Test response",
-        "text": request.text
-    }
+    text = request.text or ""
+    
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="Text is required")
+    
+    # 1) Rule-based extraction
+    rule_out = rule_based_extract(text)
+    
+    # 2) LLM extraction
+    llm_out = {}
+    suggested_symptoms = []
+    negations_detected = []
+    
+    if artifacts and settings.GEMINI_API_KEY:
+        try:
+            llm_result = call_gemini_extractor(text, artifacts.get('features_full', []))
+            llm_out = llm_result or {}
+            suggested_symptoms = llm_out.get('suggested_symptoms', [])
+            negations_detected = llm_out.get('negations_detected', [])
+        except Exception as e:
+            print(f"[WARN] LLM extraction failed: {e}")
     
     # 3) Fallback heuristic if needed
     if not llm_out and not rule_out:
         try:
-            fallback = fallback_token_extractor(text, artifacts['features_full'])
-            llm_out = {'symptoms': fallback}
+            fallback = fallback_token_extractor(text, artifacts.get('features_full', []))
+            llm_out = {'symptoms': fallback.get('symptoms', {})}
         except Exception:
             llm_out = {'symptoms': {}}
     
     # 4) Merge
     extracted = merge_extractor_outputs(rule_out, llm_out)
+    
+    # Extract demographics from the merged output (handle different field names)
+    age = extracted.get('triage_patient_age') or extracted.get('triage_age') or None
+    
+    # Handle gender (can be different formats)
+    gender = extracted.get('triage_patient_gender') or None
+    if not gender:
+        if extracted.get('triage_gender_male'):
+            gender = 'male'
+        elif extracted.get('triage_gender_female'):
+            gender = 'female'
+    
+    # Normalize age/gender in extracted features for frontend
+    if age:
+        extracted['triage_patient_age'] = age
+    if gender:
+        extracted['triage_patient_gender'] = gender
+    
+    # Calculate extraction confidence based on how many features were extracted
+    feature_count = sum(1 for k, v in extracted.items() if v and (isinstance(v, (int, float)) and v > 0.3))
+    confidence = min(0.95, 0.4 + (feature_count * 0.1))
     
     return {
         "input_text": text,
@@ -80,6 +119,7 @@ async def extract_only(request: ExtractRequest) -> Dict[str, Any]:
         "suggested_symptoms": suggested_symptoms,
         "negations_detected": negations_detected,
         "demographics": {"age": age, "gender": gender},
+        "extraction_confidence": confidence,
         "debug": {
             "rule_based_output": rule_out,
             "llm_output_raw": llm_out,
@@ -102,6 +142,12 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
         age = request.age
         gender = request.gender
         use_structured = bool(request.use_structured_vitals)
+        
+        # Log incoming request for debugging
+        print(f"[TRIAGE REQUEST] Text: {text[:100]}...")
+        print(f"[TRIAGE REQUEST] Age: {age}, Gender: {gender}")
+        print(f"[TRIAGE REQUEST] Vitals: {vitals}")
+        print(f"[TRIAGE REQUEST] Use structured vitals: {use_structured}")
         
         # Get patient profile data
         medical_history = request.medical_history or []
@@ -168,6 +214,9 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
         # 4) Merge
         extracted = merge_extractor_outputs(rule_out, llm_out)
         
+        print(f"[DEBUG] Merged extracted features: {list(extracted.keys())}")
+        print(f"[DEBUG] Vitals in extracted: hr={extracted.get('triage_vital_hr')}, sbp={extracted.get('triage_vital_sbp')}, temp={extracted.get('triage_vital_temp')}")
+        
         # 5) Override with structured vitals
         if use_structured and vitals:
             mapping = {
@@ -184,17 +233,27 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
                     try:
                         extracted[col] = float(val)
                         extracted[col + "_conf"] = max(extracted.get(col + "_conf", 0.0), 0.95)
+                        print(f"[DEBUG] Set structured vital {col} = {val}")
                     except Exception:
                         continue
+        
+        print(f"[DEBUG] After structured vitals override: hr={extracted.get('triage_vital_hr')}, sbp={extracted.get('triage_vital_sbp')}, temp={extracted.get('triage_vital_temp')}")
+        
+        # 5.5) Extract original severity values before binary conversion
+        # These will be used for clinical overrides (model gets binary values)
+        _, original_severities = convert_severity_to_binary(extracted)
+        print(f"[DEBUG] Original severities: {original_severities}")
         
         # 6) Soft flags
         soft_flags = compute_soft_flags(extracted)
         
-        # 7) Model selection
+        # 7) Model selection - check if meaningful vitals provided
         selected_model, selected_features, selected_imputer, model_name = select_model_for_vitals(vitals, artifacts)
-        print(f"[INFO] Model: {model_name} ({len(selected_features)} features)")
+        print(f"[INFO] Selected model: {model_name} ({len(selected_features)} features)")
         
-        # 8) Build feature row
+        # 8) Build feature row for model input
+        # IMPORTANT: This converts symptom severity to binary (0/1) for model
+        # Model was trained with binary symptoms, not severity scores
         try:
             row = build_feature_row(
                 extracted,
@@ -204,71 +263,104 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
                 gender=gender,
                 imputer=selected_imputer
             )
+            print(f"[DEBUG] Feature row shape: {row.shape}")
         except Exception as e:
+            import traceback
+            print(f"[ERROR] Feature building failed: {e}")
+            print(traceback.format_exc())
             raise HTTPException(status_code=500, detail=f"Feature building failed: {e}")
         
-        # 9) Identify active symptoms
+        # 9) Identify active symptoms for clinical override checks
         active_symptoms = set()
+        # Check extracted features (binary converted values)
         for feat in extracted.keys():
             if feat.startswith('cc_') and extracted.get(feat, 0) > 0.5:
                 active_symptoms.add(feat)
+        # Check final feature row
         for col in selected_features:
-            if col.startswith('cc_') and row.iloc[0].get(col, 0) > 0.5:
-                active_symptoms.add(col)
+            if col.startswith('cc_'):
+                val = row.iloc[0].get(col, 0)
+                if val > 0.5:
+                    active_symptoms.add(col)
         
-        # 10) Inference
+        print(f"[DEBUG] Active symptoms: {active_symptoms}")
+        
+        # 10) Model inference - predict ESI level
         try:
-            print(f"[DEBUG] Input row shape: {row.shape}, dtypes: {row.dtypes.unique()}")
             probs = selected_model.predict_proba(row)
-            print(f"[DEBUG] Prediction probs shape: {probs.shape}")
             rf_pred = int(selected_model.predict(row)[0])
-            print(f"[DEBUG] Prediction successful: {rf_pred}")
+            print(f"[INFO] Model prediction: ESI {rf_pred}")
         except Exception as e:
-            print(f"[ERROR] Prediction error: {e}")
+            print(f"[ERROR] Model prediction failed: {e}")
             import traceback
             print(traceback.format_exc())
-            raise HTTPException(status_code=500, detail=f"Prediction failed: {e}")
+            raise HTTPException(status_code=500, detail=f"Model prediction failed: {e}")
         
-        # 11) Resolve ESI
+        # 11) Resolve final ESI from model probabilities
         try:
-            print(f"[DEBUG] Resolving ESI with probs={probs}, soft_flags={soft_flags}")
             resolved = resolve_final_esi(probs, selected_model, soft_flags, row)
-            print(f"[DEBUG] ESI resolution successful: {resolved}")
+            print(f"[INFO] Resolved ESI: {resolved['final_class']} (confidence: {resolved.get('model_confidence', 0):.2f})")
         except Exception as e:
             import sys
-            print(f"[ERROR] ESI resolution error: {e}", file=sys.stderr, flush=True)
+            print(f"[ERROR] ESI resolution failed: {e}", file=sys.stderr, flush=True)
             tb = traceback.format_exc()
             safe_tb = tb.encode('ascii', 'replace').decode('ascii')
             print(safe_tb, file=sys.stderr, flush=True)
             raise HTTPException(status_code=500, detail=f"ESI resolution failed: {e}")
         
-        # 12) Apply clinical overrides
+        # 12) Apply clinical safety overrides
         try:
             original_esi = resolved['final_class']
-            final_esi, override_reason = apply_clinical_overrides(original_esi, extracted, active_symptoms, text)
-            print(f"[DEBUG] Clinical override check: {override_reason}")
+            model_confidence = resolved.get('model_confidence', 1.0)
+            
+            # Log vital signs status for debugging
+            vitals_present = {
+                'hr': extracted.get('triage_vital_hr'),
+                'sbp': extracted.get('triage_vital_sbp'),
+                'dbp': extracted.get('triage_vital_dbp'),
+                'temp': extracted.get('triage_vital_temp'),
+                'rr': extracted.get('triage_vital_rr'),
+                'o2': extracted.get('triage_vital_o2'),
+            }
+            print(f"[DEBUG] Vitals present: {vitals_present}")
+            
+            final_esi, override_reason = apply_clinical_overrides(
+                original_esi, 
+                extracted, 
+                active_symptoms, 
+                text,
+                model_confidence=model_confidence,
+                age=age,
+                original_severities=original_severities  # Pass original severity values
+            )
+            if override_reason:
+                print(f"[CLINICAL OVERRIDE] {original_esi} -> {final_esi}: {override_reason}")
+            else:
+                print(f"[INFO] No clinical override needed")
         except Exception as e:
             import sys
-            print(f"[ERROR] Clinical override error: {e}", file=sys.stderr, flush=True)
+            print(f"[ERROR] Clinical override check failed: {e}", file=sys.stderr, flush=True)
             tb = traceback.format_exc()
             safe_tb = tb.encode('ascii', 'replace').decode('ascii')
             print(safe_tb, file=sys.stderr, flush=True)
             raise HTTPException(status_code=500, detail=f"Clinical override failed: {e}")
         
+        # Update resolved ESI with override if applicable
         if override_reason:
             resolved['final_class'] = final_esi
             resolved['clinical_override'] = True
             resolved['override_reason'] = override_reason
             resolved['original_prediction'] = original_esi
-            print(f"[OVERRIDE] {original_esi} -> {final_esi}: {override_reason}")
         else:
             resolved['clinical_override'] = False
         
-        # Return unified response
+        # Build unified response structure (compatible with frontend and triage.py format)
         return {
             "input_text": text,
             "parsed_features": extracted,
             "vitals_used": vitals,
+            
+            # Debug info for troubleshooting
             "debug": {
                 "rule_based_output": rule_out,
                 "llm_output_raw": llm_out,
@@ -281,8 +373,14 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
                 "model_used": model_name,
                 "active_symptoms": list(active_symptoms),
             },
+            
+            # Exact model input (feature row after preprocessing)
             "model_input": row.to_dict('records')[0],
+            
+            # Model output with resolved ESI and clinical overrides
             "model_output": resolved,
+            
+            # Legacy support for backward compatibility
             "model": {
                 "rf_prediction": rf_pred,
                 "rf_probabilities": {
@@ -292,6 +390,7 @@ async def triage(request: TriageRequest) -> Dict[str, Any]:
             },
             "soft_flags": soft_flags,
             "resolved": resolved,
+            
             "demographics": {
                 "age": age,
                 "gender": gender,

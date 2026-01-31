@@ -1,10 +1,46 @@
 """Feature building and soft flag computation."""
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Any, Optional, Set
+from typing import Dict, List, Any, Optional, Set, Tuple
 from config import Settings
+from services.prediction import apply_age_binning
 
 settings = Settings()
+
+
+def convert_severity_to_binary(merged_features: Dict[str, Any]) -> Tuple[Dict[str, float], Dict[str, float]]:
+    """
+    Convert symptom severity values to binary (0/1) for model input.
+    Preserves original severity values for clinical overrides.
+    
+    Model was trained with binary symptoms, so we convert:
+    - Any value > 0.1 becomes 1.0 (symptom present)
+    - Values <= 0.1 become 0.0 (symptom absent)
+    
+    Original severity is preserved separately for clinical override rules.
+    
+    Returns:
+        Tuple of (binary_features, original_severities)
+    """
+    binary_features = {}
+    original_severities = {}
+    
+    for feature, value in merged_features.items():
+        if not isinstance(value, (int, float)):
+            binary_features[feature] = value
+            continue
+            
+        # Check if this is a symptom feature (cc_* prefix)
+        if feature.startswith('cc_'):
+            # Preserve original severity for clinical overrides
+            original_severities[feature] = float(value)
+            # Convert to binary for model: present (1.0) or absent (0.0)
+            binary_features[feature] = 1.0 if float(value) > 0.1 else 0.0
+        else:
+            # Non-symptom features pass through unchanged
+            binary_features[feature] = float(value)
+    
+    return binary_features, original_severities
 
 
 def build_feature_row(
@@ -13,26 +49,43 @@ def build_feature_row(
     vitals_input: Optional[Dict] = None,
     age: Optional[float] = None,
     gender: Optional[str] = None,
-    imputer: Any = None
+    imputer: Any = None,
+    use_age_binning: bool = True
 ) -> pd.DataFrame:
     """
     Build a feature row DataFrame for model inference.
     Aligns extracted features with expected model columns.
+    
+    IMPORTANT: Symptom severity values are converted to binary (0/1) for model input.
+    The model was trained with binary symptom presence, not severity levels.
+    Original severity values should be used separately for clinical overrides.
+    
+    Args:
+        use_age_binning: If True, applies age binning to reduce model's age bias
     """
-    # Initialize with zeros
+    # Convert severity to binary for model (preserve original for overrides separately)
+    binary_features, _ = convert_severity_to_binary(merged_features)
+    
+    # Initialize with zeros (model expects numeric values)
+    # Note: Missing vitals will be imputed by the imputer
     row = {col: 0.0 for col in feature_cols}
     
-    # Map merged features to model columns
-    for feature, value in merged_features.items():
+    # Map binary features to model columns
+    for feature, value in binary_features.items():
         if feature in row:
-            row[feature] = float(value) if isinstance(value, (int, float)) else 0.0
+            # Only set if value is actually present (not None)
+            if value is not None:
+                row[feature] = float(value) if isinstance(value, (int, float)) else 0.0
         # Handle common mappings
         if feature == 'triage_age' and 'age' in row:
-            row['age'] = float(value)
+            age_val = float(value) if value is not None else None
+            if age_val is not None:
+                row['age'] = apply_age_binning(age_val) if use_age_binning else age_val
         if feature == 'triage_gender_male' and 'gender_Male' in row:
-            row['gender_Male'] = float(value)
+            if value is not None:
+                row['gender_Male'] = float(value)
 
-    # Add vitals from structured input
+    # Add vitals from structured input (only if provided)
     if vitals_input:
         vital_mapping = {
             'hr': 'triage_vital_hr',
@@ -45,11 +98,16 @@ def build_feature_row(
         for key, col in vital_mapping.items():
             if key in vitals_input and vitals_input[key] is not None:
                 if col in row:
-                    row[col] = float(vitals_input[key])
+                    val = vitals_input[key]
+                    # Convert temperature from Fahrenheit to Celsius if needed
+                    if col == 'triage_vital_temp' and val > 50:
+                        val = (val - 32) * 5/9
+                    row[col] = float(val)
 
     # Override with explicit age/gender if provided
     if age is not None and 'age' in row:
-        row['age'] = float(age)
+        # Apply age binning to reduce model's over-reliance on exact age
+        row['age'] = apply_age_binning(age) if use_age_binning else float(age)
     if gender is not None:
         if gender.lower() == 'male' and 'gender_Male' in row:
             row['gender_Male'] = 1.0
@@ -63,9 +121,14 @@ def build_feature_row(
     # Apply imputation for missing values if imputer provided
     if imputer is not None:
         try:
+            # Fix for scikit-learn version compatibility
+            # Older imputers may not have _fill_dtype attribute
+            if not hasattr(imputer, '_fill_dtype'):
+                imputer._fill_dtype = np.float64
             df = pd.DataFrame(imputer.transform(df), columns=feature_cols)
         except Exception as e:
             print(f"[Features] Imputation warning: {e}")
+            # Continue without imputation - use raw values
 
     return df
 

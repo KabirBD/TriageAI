@@ -1,6 +1,6 @@
 const express = require('express');
 const { triageService, mlServiceClient } = require('../services');
-const { authenticate, optionalAuth, authorize, validate, requireString, optionalObject } = require('../middleware');
+const { authenticate, optionalAuth, authorize, validate, requireString, optionalObject, triageLimiter, extractLimiter } = require('../middleware');
 
 const router = express.Router();
 
@@ -10,6 +10,7 @@ const router = express.Router();
  */
 router.post(
   '/',
+  triageLimiter,
   optionalAuth,
   validate(
     requireString('chiefComplaint', { min: 5, max: 1000 }),
@@ -32,6 +33,7 @@ router.post(
  */
 router.post(
   '/extract',
+  extractLimiter,
   validate(requireString('text', { min: 5, max: 2000 })),
   async (req, res, next) => {
     try {
@@ -70,14 +72,11 @@ router.get('/session/:id', authenticate, async (req, res, next) => {
       id: session.uuid,
       chiefComplaint: session.chief_complaint,
       esiLevel: session.esi_level,
-      esiConfidence: session.esi_confidence,
-      softFlags: JSON.parse(session.soft_flags || '{}'),
-      modelUsed: session.model_used,
-      status: session.status,
-      clinicalOverride: session.clinical_override,
-      overrideReason: session.override_reason,
+      recommendation: session.recommendation,
+      status: 'completed',
       createdAt: session.created_at,
-      reviewedAt: session.reviewed_at,
+      conversation: session.conversation ? JSON.parse(session.conversation) : [],
+      vitals: session.vitals ? JSON.parse(session.vitals) : {},
     });
   } catch (error) {
     next(error);
@@ -86,23 +85,33 @@ router.get('/session/:id', authenticate, async (req, res, next) => {
 
 /**
  * GET /triage/history
- * Get patient's triage history
+ * Get patient's triage history with complete formatted results
  */
 router.get('/history', authenticate, async (req, res, next) => {
   try {
     const limit = parseInt(req.query.limit, 10) || 10;
     const sessions = await triageService.getPatientSessions(req.user.id, limit);
 
-    res.json(sessions.map(s => ({
-      id: s.uuid,
-      chiefComplaint: s.chief_complaint,
-      esiLevel: s.esi_level,
-      esiConfidence: s.esi_confidence,
-      recommendation: s.recommendation,
-      softFlagsSet: s.soft_flags_set ? JSON.parse(s.soft_flags_set) : [],
-      status: s.status,
-      createdAt: s.created_at,
-    })));
+    res.json(sessions.map(s => {
+      // MySQL2 returns JSON columns as already-parsed objects
+      const mlOutput = (typeof s.ml_output === 'string') ? JSON.parse(s.ml_output) : (s.ml_output || {});
+      const extractedFeatures = (typeof s.extracted_features === 'string') ? JSON.parse(s.extracted_features) : (s.extracted_features || {});
+      const softFlags = (typeof s.soft_flags === 'string') ? JSON.parse(s.soft_flags) : (s.soft_flags || {});
+      
+      return {
+        id: s.uuid,
+        chiefComplaint: s.chief_complaint,
+        esiLevel: s.esi_level,
+        confidence: s.esi_confidence || mlOutput.model_confidence || 0.7,
+        recommendation: s.recommendation,
+        urgency: mlOutput.final_urgency || 'urgent',
+        keyFactors: mlOutput.reasons || [],
+        softFlags: softFlags,
+        extractedFeatures: extractedFeatures,
+        status: s.status || 'completed',
+        createdAt: s.created_at,
+      };
+    }));
   } catch (error) {
     next(error);
   }

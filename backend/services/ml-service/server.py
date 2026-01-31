@@ -18,7 +18,7 @@ if __name__ == "__main__":
     
     # Get port from environment or use default
     port = int(os.getenv("PORT", 8000))
-    host = os.getenv("HOST", "127.0.0.1")
+    host = os.getenv("HOST", "0.0.0.0")  # Allow LAN access by default
     
     print(f"Starting Triage MVP API (Modular) on {host}:{port}")
     uvicorn.run(

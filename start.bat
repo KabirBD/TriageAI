@@ -63,6 +63,7 @@ echo.
 echo   Frontend:    http://localhost:5173
 echo   Backend:     http://localhost:3000
 echo   ML Service:  http://localhost:8000
+echo   Voice Input: Web Speech API (Browser-based)
 echo.
 echo   Press any key to open browser...
 pause >nul
