@@ -87,6 +87,9 @@ tmp/
 *.sqlite
 *.sqlite3
 
+# ML model artifacts
+*.joblib
+
 # User-specific configuration
 ngrok.yml
 
